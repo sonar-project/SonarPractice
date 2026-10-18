@@ -848,6 +848,39 @@
     startScore();
   }
 
+  /**
+   * Seamless wraps do not use AlphaTab's count-in. A held note at the loop end
+   * (a whole note) is still sounding when the range finishes, so AlphaTab
+   * noteOffAll()s and stop()s after our seek. That stop used to stick.
+   */
+  function seamlessLoopResumeWanted() {
+    return (
+      wantPlayback &&
+      pendingLoop.enabled &&
+      !countInPhase &&
+      !(pendingCountInEnabled && !pendingCountInOneTime)
+    );
+  }
+
+  let seamlessResumeQueued = false;
+  /** When the last seamless wrap seeked. A finish-stop in this window is stale. */
+  let seamlessRestartAtMs = 0;
+
+  /** Seek to the loop head and play, if AlphaTab's range finish already paused us. */
+  function ensureSeamlessLoopPlaying() {
+    if (!api || seamlessResumeQueued || !seamlessLoopResumeWanted() || isPlayerPlaying()) {
+      return;
+    }
+    seamlessResumeQueued = true;
+    flushSynthQueueAt(tickForBar(pendingLoop.startBar));
+    holdClickClock(500);
+    try {
+      api.play();
+    } catch (e) {
+      seamlessResumeQueued = false;
+    }
+  }
+
   /** Seek to loop start and play, optionally with count-in. */
   function restartPlaybackFromLoopStart() {
     if (!api) {
@@ -890,6 +923,7 @@
     } else {
       // Stay in Playing. stop() was the hole: the metronome "1" fell into it,
       // and the following Play came back late, so the riff started off the click.
+      seamlessRestartAtMs = nowMs();
       const playing = isPlayerPlaying();
       flushSynthQueueAt(startTick);
       if (!playing) {
@@ -914,6 +948,9 @@
       loopRestartTimerId = null;
       loopRestartInProgress = false;
       softLoopEnding = false;
+      if (!isPlayerPlaying()) {
+        seamlessResumeQueued = false;
+      }
     }, Math.max(800, countInMs + 600));
   }
 
@@ -1999,7 +2036,10 @@
           !countInPhase &&
           isPlayerPlaying() &&
           Number.isFinite(tick) &&
-          tick + quarterTickResolution() / 2 < loopEnd
+          tick + quarterTickResolution() / 2 < loopEnd &&
+          // The seek reports the loop head immediately. Releasing here lets
+          // AlphaTab's following stop() look like a real pause.
+          nowMs() - seamlessRestartAtMs > 400
         ) {
           loopRestartInProgress = false;
           softLoopEnding = false;
@@ -2144,6 +2184,10 @@
           ? alphaTab.synth.PlayerState.Playing
           : 1;
       const playing = args && args.state === Playing;
+      // Finish-stop can arrive after the seek already reported the loop head
+      // and dropped the latch. It is still the previous pass, not a user pause.
+      const staleSeamlessStop =
+        !playing && seamlessLoopResumeWanted() && nowMs() - seamlessRestartAtMs < 600;
       if (!playing) {
         // Count-in is the metronome clock with the score still stopped.
         // A pause or loop wrap must not kill that clock before the "1".
@@ -2152,12 +2196,14 @@
           (countInPhase ||
             countInHandoffSent ||
             nowMs() < clickClockHoldUntilMs ||
+            staleSeamlessStop ||
             (pendingLoop.enabled && (loopRestartInProgress || softLoopEnding)));
         if (!restHoldActive && !keepClickClock) {
           stopMetronomeClock();
           clearSubdivisionClicks();
         }
       } else {
+        seamlessResumeQueued = false;
         ensureClickAudio();
         // Musical range starts when we enter Playing outside count-in.
         // Only anchor once per pass — re-entry must not reset the clock.
@@ -2179,8 +2225,16 @@
           }
         }
       }
-      if ((loopRestartInProgress || restHoldActive || softLoopEnding) && !playing) {
+      if (
+        ((loopRestartInProgress || restHoldActive || softLoopEnding) && !playing) ||
+        staleSeamlessStop
+      ) {
         syncNotationInteractive();
+        // Range finish stop() lands after the seamless seek. Play again or the
+        // cursor sits on the first beat with the synth paused.
+        if (loopRestartInProgress || softLoopEnding || staleSeamlessStop) {
+          ensureSeamlessLoopPlaying();
+        }
         return;
       }
       syncNotationInteractive();
@@ -2370,6 +2424,7 @@
     },
     pause: function () {
       wantPlayback = false;
+      seamlessResumeQueued = false;
       softLoopEnding = false;
       loopRestartInProgress = false;
       loopResumeTick = -1;
@@ -2386,6 +2441,7 @@
     },
     stop: function () {
       wantPlayback = false;
+      seamlessResumeQueued = false;
       softLoopEnding = false;
       loopRestartInProgress = false;
       loopResumeTick = -1;
