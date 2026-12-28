@@ -185,6 +185,31 @@ jobs:
         shell: bash
         run: cmake --build build --target SonarPractice
 
+      # File dialog URLs (file:///C:/...) and non-ASCII file names only break on Windows.
+      - name: Test Windows file paths
+        shell: pwsh
+        env:
+          # The default TEMP is a short path (RUNNER~1), which breaks path comparisons.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          cmake --build build --target appSettingsTest libmanagerTest
+          if ($LASTEXITCODE -ne 0) { throw "Building the tests failed" }
+
+          $rubberband = Get-ChildItem build -Recurse -Filter "*SonarPractice_Rubberband.dll" |
+            Select-Object -First 1
+          if (-not $rubberband) { throw "SonarPractice_Rubberband.dll not found in build" }
+          $env:PATH = @(
+            (Join-Path $env:QT_ROOT_DIR "bin"),
+            (Join-Path $env:OPENSSL_ROOT_DIR "bin"),
+            $rubberband.DirectoryName,
+            $env:PATH
+          ) -join ";"
+
+          ctest --test-dir build --output-on-failure --no-tests=error --timeout 120 `
+            -R '^(appSettingsTest|LibraryManager)$'
+          if ($LASTEXITCODE -ne 0) { throw "Windows path tests failed" }
+
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
 
