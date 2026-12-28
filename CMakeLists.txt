@@ -23,6 +23,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(cmake/Dependencies.cmake)
+include(cmake/CompilerWarnings.cmake)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
