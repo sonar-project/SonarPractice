@@ -13,6 +13,7 @@
 
 #include <QDir>
 #include <QSet>
+#include <utility>
 
 namespace {
 
@@ -106,7 +107,7 @@ namespace {
 
         const QList<MediaFile> groupMedia = snapshot.groupMediaFor(song.id);
         row.assetSummary = buildAssetSummary(groupMedia);
-        row.linkedMediaCount = groupMedia.size();
+        row.linkedMediaCount = static_cast<int>(groupMedia.size());
         row.hubSongId = snapshot.resolveHubSongId(song.id);
         const QList<MediaFile> ownFiles = snapshot.mediaBySongId(song.id);
         if (!ownFiles.isEmpty())
@@ -213,7 +214,7 @@ CatalogViewCache CatalogViewCache::fromSnapshot(CatalogSnapshot snapshot) {
 
     QList<SongListRowData> songAllRows;
     QList<SongListRowData> songSecondaryRows;
-    const QList<Song> songs = view.songs();
+    const QList<Song> &songs = view.songs();
     songAllRows.reserve(songs.size());
 
     for (const Song &song : songs) {
@@ -234,11 +235,11 @@ CatalogViewCache CatalogViewCache::fromSnapshot(CatalogSnapshot snapshot) {
                 }
             }
             row.searchHaystack = buildSongSearchHaystack(row);
-            songSecondaryRows.append(row);
+            songSecondaryRows.append(std::move(row));
             continue;
         }
 
-        songAllRows.append(row);
+        songAllRows.append(std::move(row));
     }
 
     QList<LibraryLinkRowData> libraryRows;
@@ -248,13 +249,15 @@ CatalogViewCache CatalogViewCache::fromSnapshot(CatalogSnapshot snapshot) {
         if (row.songId <= 0) {
             continue;
         }
-        libraryRows.append(row);
+        libraryRows.append(std::move(row));
     }
 
+    // Count before libraryRows is moved: the evaluation order of arguments is unspecified.
+    QHash<QString, int> folderCountDirect = buildFolderCountDirect(libraryRows);
+    QHash<QString, int> folderCountRecursive = buildFolderCountRecursive(libraryRows);
     return CatalogViewCache(std::move(sharedSnapshot), std::move(songAllRows),
                             std::move(songSecondaryRows), std::move(libraryRows),
-                            buildFolderCountDirect(libraryRows),
-                            buildFolderCountRecursive(libraryRows));
+                            std::move(folderCountDirect), std::move(folderCountRecursive));
 }
 
 const CatalogSnapshot &CatalogViewCache::snapshot() const { return *m_snapshot; }

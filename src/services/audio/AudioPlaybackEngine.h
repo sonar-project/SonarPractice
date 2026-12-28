@@ -122,7 +122,7 @@ class AudioPlaybackEngine : public QObject {
     void teardownActivePlayback();
     bool ensureAudioSink();
     void restartSinkFromPosition(qint64 positionMs);
-    void updatePlaybackFormat(SampleRequest request);
+    void updatePlaybackFormat(const SampleRequest &request);
     void syncLoopRegionToEngine();
     void handleSinkStateChanged(QAudio::State state);
     void beginPlaybackFromSink();

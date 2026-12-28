@@ -21,7 +21,7 @@ namespace {
 
 bool extensionIsMidi(const QString &pathOrExtension) {
     QString extension = pathOrExtension.trimmed().toLower();
-    const int dot = extension.lastIndexOf(QLatin1Char('.'));
+    const qsizetype dot = extension.lastIndexOf(QLatin1Char('.'));
     if (dot >= 0) {
         extension = extension.mid(dot + 1);
     }

@@ -239,7 +239,8 @@ void AppSettings::ensureDefaults() {
  * @note Preserves user-configured extensions while ensuring defaults are present.
  */
 void AppSettings::writeMissingDefaultExtensionCategories() {
-    for (const ImportExtensionCategory &category : defaultExtensionCategories()) {
+    const QList<ImportExtensionCategory> defaults = defaultExtensionCategories();
+    for (const ImportExtensionCategory &category : defaults) {
         const QString key = QString::fromLatin1(Keys::ExtensionCategoryPrefix) + category.key;
         if (!m_settings.contains(key)) {
             m_settings.setValue(key, joinExtensions(category.extensions));
@@ -382,7 +383,8 @@ const QList<ImportExtensionCategory> &AppSettings::extensionCategories() const {
 void AppSettings::loadExtensionCategories() {
     m_categories.clear();
 
-    for (const ImportExtensionCategory &templateCategory : defaultExtensionCategories()) {
+    const QList<ImportExtensionCategory> defaults = defaultExtensionCategories();
+    for (const ImportExtensionCategory &templateCategory : defaults) {
         const QString key =
             QString::fromLatin1(Keys::ExtensionCategoryPrefix) + templateCategory.key;
         ImportExtensionCategory category = templateCategory;
@@ -631,7 +633,8 @@ void AppSettings::saveConfiguration() {
 */
 QVariantList AppSettings::defaultExtensionCategoriesForUi() const {
     QVariantList list;
-    for (const ImportExtensionCategory &category : defaultExtensionCategories()) {
+    const QList<ImportExtensionCategory> defaults = defaultExtensionCategories();
+    for (const ImportExtensionCategory &category : defaults) {
         QVariantMap entry;
         entry.insert(QStringLiteral("key"), category.key);
         entry.insert(QStringLiteral("label"), category.label);

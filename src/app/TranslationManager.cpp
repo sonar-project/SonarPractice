@@ -100,7 +100,8 @@ QVariantList TranslationManager::availableUiLanguages() const {
     }
 
     const QString baseName = SonarpTranslationCatalog::baseName();
-    for (const QString &locale : catalogLocales()) {
+    const QStringList locales = catalogLocales();
+    for (const QString &locale : locales) {
         if (isSourceLanguageCode(locale)) {
             continue;
         }
@@ -153,7 +154,8 @@ QString TranslationManager::resolveSystemLocale() const {
         return systemName;
     }
 
-    for (const QString &localeCode : catalogLocales()) {
+    const QStringList locales = catalogLocales();
+    for (const QString &localeCode : locales) {
         if (QLocale(localeCode).language() == system.language()) {
             return localeCode;
         }

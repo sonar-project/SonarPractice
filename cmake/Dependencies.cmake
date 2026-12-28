@@ -105,13 +105,13 @@ else()
                 "LIBGP_PARSER_SOURCE_DIR at a local checkout "
                 "(sibling ../libgp_parser is auto-detected when present).")
         endif()
-        message(STATUS "libgp_parser not found — FetchContent v0.2.2-r3")
+        message(STATUS "libgp_parser not found — FetchContent v0.2.2-r4")
         set(LIBGP_PARSER_BUILD_EXAMPLE OFF CACHE BOOL "Disable libgp_parser Example" FORCE)
         set(LIBGP_PARSER_BUILD_TESTS OFF CACHE BOOL "Disable libgp_parser tests" FORCE)
         fetchcontent_declare(
             libgp_parser
             GIT_REPOSITORY https://github.com/sonar-project/libgp_parser.git
-            GIT_TAG v0.2.2-r3
+            GIT_TAG v0.2.2-r4
         )
         fetchcontent_makeavailable(libgp_parser)
     endif()

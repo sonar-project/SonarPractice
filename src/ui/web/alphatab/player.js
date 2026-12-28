@@ -96,6 +96,8 @@
   let lastScoreNotifyMs = 0;
   const PERCUSSION_CHANNEL = 9;
   let applyingSettings = false;
+  /** The loaded file format cannot say which bars are numbered. */
+  let numberAllBars = false;
   const BUILTIN_SOUND_FONT = "./soundfont/sonivox.sf3";
   const CUSTOM_SOUND_FONT_KEY = "__custom__";
   let useCustomSoundFont = false;
@@ -263,59 +265,38 @@
     });
     applyEmbeddedScoreInfoColors(isDark);
     api.updateSettings();
-    installCanvasColorReuseFix(api);
     if (rerender && scoreReady) {
       applyTrackVisibility();
     }
   }
 
-  function scoreRendererOf(instance) {
-    if (!instance || !instance.renderer) {
-      return null;
-    }
-    // AlphaTabApi.renderer is a wrapper; the real ScoreRenderer is .instance.
-    return instance.renderer.instance || instance.renderer;
+  /** GP3 to GP5 files start with a length byte and this text. */
+  function isGuitarPro3To5(buffer) {
+    const signature = "FICHIER GUITAR PRO";
+    const head = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, signature.length + 1));
+    return String.fromCharCode.apply(null, head.subarray(1)) === signature;
   }
 
   /**
-   * AlphaTab's canvas `color` setter only writes fillStyle when rgba changed, but beginRender
-   * creates a fresh 2d context without resetting the cached color. Later partials that reuse
-   * the same rgba (title → tuning → "rendered by alphaTab") keep the browser default — black.
+   * Loops are picked by bar number. Newer files say which bars are numbered; for
+   * GP3 to GP5 AlphaTab would only number the first bar of a row.
    */
-  function installCanvasColorReuseFix(instance) {
-    try {
-      const scoreRenderer = scoreRendererOf(instance);
-      const canvas = scoreRenderer && scoreRenderer.canvas;
-      if (!canvas || typeof canvas.beginRender !== "function") {
-        return false;
-      }
-      const Color = alphaTab.model && alphaTab.model.Color;
-      if (!Color || typeof Color.fromJson !== "function") {
-        return false;
-      }
-      const proto = Object.getPrototypeOf(canvas);
-      if (proto && !proto.__spColorReuseFix) {
-        const origProtoBegin = proto.beginRender;
-        proto.beginRender = function () {
-          const result = origProtoBegin.apply(this, arguments);
-          this.Sm = Color.fromJson("#01020300");
-          return result;
-        };
-        proto.__spColorReuseFix = true;
-      }
-      if (!canvas.__spColorReuseFix) {
-        const origBegin = canvas.beginRender.bind(canvas);
-        canvas.beginRender = function () {
-          const result = origBegin.apply(this, arguments);
-          this.Sm = Color.fromJson("#01020300");
-          return result;
-        };
-        canvas.__spColorReuseFix = true;
-      }
-      return true;
-    } catch (e) {
-      return false;
+  function showAllBarNumbers() {
+    const stylesheet = api && api.score && api.score.stylesheet;
+    const BarNumberDisplay = alphaTab.model && alphaTab.model.BarNumberDisplay;
+    if (!numberAllBars || !stylesheet || !BarNumberDisplay) {
+      return;
     }
+    [
+      stylesheet.scoreConfig,
+      stylesheet.tabConfig,
+      stylesheet.slashConfig,
+      stylesheet.numberedConfig,
+    ].forEach(function (config) {
+      if (config) {
+        config.barNumber = BarNumberDisplay.AllBars;
+      }
+    });
   }
 
   function applyTrackVisibility() {
@@ -330,7 +311,6 @@
       selectedTrackIndex = 0;
     }
     applyEmbeddedScoreInfoColors(darkTheme);
-    installCanvasColorReuseFix(api);
     api.renderTracks([tracks[selectedTrackIndex]]);
   }
 
@@ -657,13 +637,27 @@
     }
   }
 
+  /** True when a loop wrap stops for a bar of count-in instead of running on. */
+  function countInOnLoopWrap() {
+    return pendingCountInEnabled && !pendingCountInOneTime;
+  }
+
+  /**
+   * AlphaTab wraps the range itself, without a gap, so the metronome grid keeps
+   * its beat. Only a wrap with a count-in has to stop at the range end.
+   */
+  function applyLoopMode() {
+    if (api) {
+      api.isLooping = pendingLoop.enabled && !countInOnLoopWrap();
+    }
+  }
+
   function applyPendingLoop() {
     if (!api || !scoreReady) {
       return;
     }
+    applyLoopMode();
     if (!pendingLoop.enabled) {
-      // Never leave AlphaTab auto-loop on; we restart manually on loop end.
-      api.isLooping = false;
       assignPlaybackRange(null);
       clearLoopHighlight();
       return;
@@ -672,9 +666,8 @@
     const end = Math.max(start, Number(pendingLoop.endBar) || start);
     const range = loopPlaybackTicks(start, end);
     const startTick = range.startTick;
-    const musicalEndTick = range.endTick;
-    // Tiny pad past the bar line so we can jump before AlphaTab's stop()/noteOffAll.
-    const rangeEndTick = musicalEndTick + Math.max(1, Math.round(quarterTickResolution() / 8));
+    // Exactly the bar line: a longer range would make every pass late.
+    const rangeEndTick = range.endTick;
     const existing = api.playbackRange;
     const sameRange =
       existing &&
@@ -699,9 +692,6 @@
       // so seek again whenever the player is idle.
       flushSynthQueueAt(startTick);
     }
-    // Never leave AlphaTab auto-loop on. Its finished event stops the cursor,
-    // and a manual jump keeps the metronome on the same grid.
-    api.isLooping = false;
     highlightLoopBars(start, end);
   }
 
@@ -761,7 +751,10 @@
     const enabled = !(wantPlayback || countInPhase || isPlayerPlaying());
     setNotationInteractive(enabled);
     if (api && api.settings && api.settings.player) {
-      api.settings.player.enableUserInteraction = enabled;
+      const player = api.settings.player;
+      player.enableSeekToClick = enabled;
+      player.enablePlaybackRangeSelection = enabled;
+      player.resetPlaybackRangeOnClick = enabled;
     }
   }
 
@@ -848,129 +841,80 @@
     startScore();
   }
 
-  /**
-   * Seamless wraps do not use AlphaTab's count-in. A held note at the loop end
-   * (a whole note) is still sounding when the range finishes, so AlphaTab
-   * noteOffAll()s and stop()s after our seek. That stop used to stick.
-   */
-  function seamlessLoopResumeWanted() {
-    return (
-      wantPlayback &&
-      pendingLoop.enabled &&
-      !countInPhase &&
-      !(pendingCountInEnabled && !pendingCountInOneTime)
-    );
-  }
-
-  let seamlessResumeQueued = false;
-  /** When the last seamless wrap seeked. A finish-stop in this window is stale. */
-  let seamlessRestartAtMs = 0;
-
-  /** Seek to the loop head and play, if AlphaTab's range finish already paused us. */
-  function ensureSeamlessLoopPlaying() {
-    if (!api || seamlessResumeQueued || !seamlessLoopResumeWanted() || isPlayerPlaying()) {
-      return;
-    }
-    seamlessResumeQueued = true;
-    flushSynthQueueAt(tickForBar(pendingLoop.startBar));
-    holdClickClock(500);
-    try {
-      api.play();
-    } catch (e) {
-      seamlessResumeQueued = false;
-    }
-  }
-
-  /** Seek to loop start and play, optionally with count-in. */
-  function restartPlaybackFromLoopStart() {
-    if (!api) {
-      return;
-    }
-    clearLoopRestartTimer();
-    softLoopEnding = false;
-    restHoldActive = false;
-    loopRestartInProgress = true;
-    clearSubdivisionClicks();
-    endCountInPhase();
-    ensureClickAudio();
-    applyPendingMetronome();
-    const startTick = pendingLoop.enabled ? tickForBar(pendingLoop.startBar) : 0;
-    const bar = pendingLoop.enabled ? pendingLoop.startBar : 1;
-    rangePassAnchorPerfMs = 0;
-    rangePassAnchorTick = startTick;
-    loopResumeTick = startTick;
-    const countInOnWrap = pendingCountInEnabled && !pendingCountInOneTime;
-    if (countInOnWrap) {
-      // stop() cuts the sounding note and parks on the loop range. The live tick
-      // would otherwise stay on the last note, and Play would repeat only that.
-      try {
-        api.stop();
-      } catch (e) {
-        /* ignore */
-      }
-      flushSynthQueueAt(startTick);
-      stopMetronomeClock();
-      startStandaloneCountIn(function () {
-        if (!wantPlayback) {
-          loopRestartInProgress = false;
-          softLoopEnding = false;
-          return;
-        }
-        // Audio and the score resume together from QML. Starting the synth
-        // here made MIDI lead the backing by one message round-trip.
-        notifyNative("countInFinished", { loop: true, bar: bar, tick: startTick });
-      });
-    } else {
-      // Stay in Playing. stop() was the hole: the metronome "1" fell into it,
-      // and the following Play came back late, so the riff started off the click.
-      seamlessRestartAtMs = nowMs();
-      const playing = isPlayerPlaying();
-      flushSynthQueueAt(startTick);
-      if (!playing) {
-        holdClickClock(500);
-        try {
-          api.play();
-        } catch (e) {
-          /* ignore */
-        }
-      }
-      loopResumeTick = -1;
-      notifyNative("loopWrapped", { bar: bar, tick: startTick, seamless: true });
-    }
+  /** AlphaTab wrapped the range on its own. Playback and the metronome grid just run on. */
+  function onSeamlessLoopWrap() {
+    const startTick = tickForBar(pendingLoop.startBar);
+    markRangePassAnchor();
+    notifyNative("loopWrapped", { bar: pendingLoop.startBar, tick: startTick, seamless: true });
     publishScorePosition(true);
-
-    // Stay latched through the count-in. A short timeout used to drop the
-    // guard while the last-bar tick was still in flight, and Play resumed there.
-    const countInMs = pendingCountInEnabled && !pendingCountInOneTime
-      ? metronomeIntervalMs() * Math.max(1, metronomeClicksPerBar())
-      : 0;
-    loopRestartTimerId = setTimeout(function () {
-      loopRestartTimerId = null;
-      loopRestartInProgress = false;
-      softLoopEnding = false;
-      if (!isPlayerPlaying()) {
-        seamlessResumeQueued = false;
-      }
-    }, Math.max(800, countInMs + 600));
   }
 
   /**
-   * Loop end: jump score and backing back to the start immediately.
-   * A delayed pause left the cursor parked while the already-rendered buffer
-   * kept playing past the loop.
+   * Audio-clock time of the "1" the running metronome just clicked, or 0. AlphaTab
+   * reports the range end when it is heard, some 100 ms after that click was
+   * scheduled. A count-in that starts a new grid then clicks a second "1".
    */
-  function beginSoftLoopEnd() {
+  function currentDownbeatTime() {
+    const ctx = clickAudioCtx;
+    if (!ctx || !pendingMetronomeEnabled || !metroClockActive || !(metroInterval > 0)) {
+      return 0;
+    }
+    const barSec = metronomeClicksPerBar() * metroInterval;
+    const bars = Math.round((ctx.currentTime - metroOriginTime) / barSec);
+    const downbeat = metroOriginTime + bars * barSec;
+    const beatSec = metroInterval * clicksPerQuarter(pendingMetronomeDivision);
+    return Math.abs(ctx.currentTime - downbeat) < beatSec * 0.75 ? downbeat : 0;
+  }
+
+  /** The range ended and AlphaTab stops there: click one bar, then resume at the loop head. */
+  function restartLoopWithCountIn() {
     if (!api || !wantPlayback || !pendingLoop.enabled) {
       return;
     }
     if (softLoopEnding || loopRestartInProgress) {
       return;
     }
+    clearLoopRestartTimer();
     softLoopEnding = true;
     loopRestartInProgress = true;
-    restHoldActive = false;
-    clearLoopRestartTimer();
-    restartPlaybackFromLoopStart();
+    clearSubdivisionClicks();
+    endCountInPhase();
+    ensureClickAudio();
+    applyPendingMetronome();
+    const startTick = tickForBar(pendingLoop.startBar);
+    const bar = pendingLoop.startBar;
+    rangePassAnchorPerfMs = 0;
+    rangePassAnchorTick = startTick;
+    loopResumeTick = startTick;
+    // stop() cuts the sounding note and parks on the loop range. The live tick
+    // would otherwise stay on the last note, and Play would repeat only that.
+    try {
+      api.stop();
+    } catch (e) {
+      /* ignore */
+    }
+    flushSynthQueueAt(startTick);
+    const downbeat = currentDownbeatTime();
+    startStandaloneCountIn(function () {
+      if (!wantPlayback) {
+        loopRestartInProgress = false;
+        softLoopEnding = false;
+        return;
+      }
+      // Audio and the score resume together from QML. Starting the synth
+      // here made MIDI lead the backing by one message round-trip.
+      notifyNative("countInFinished", { loop: true, bar: bar, tick: startTick });
+    }, downbeat);
+    publishScorePosition(true);
+
+    // Stay latched through the count-in. A short timeout used to drop the
+    // guard while the last-bar tick was still in flight, and Play resumed there.
+    const countInMs = metronomeIntervalMs() * Math.max(1, metronomeClicksPerBar());
+    loopRestartTimerId = setTimeout(function () {
+      loopRestartTimerId = null;
+      loopRestartInProgress = false;
+      softLoopEnding = false;
+    }, Math.max(800, countInMs + 600));
   }
 
   function normalizeDivision(raw) {
@@ -1683,8 +1627,9 @@
   /**
    * One metronome bar before the score and backing. The clicks are the
    * metronome clock itself; playback starts on its next "1".
+   * With downbeatTime the bar began at that already clicked "1".
    */
-  function startStandaloneCountIn(done) {
+  function startStandaloneCountIn(done, downbeatTime) {
     silenceCountInTimer();
     clearSubdivisionClicks();
     stopMetronomeClock();
@@ -1704,7 +1649,12 @@
       return;
     }
     // Click 0 is "1". The song starts on the next "1", one bar later.
-    metroOriginTime = ctx.currentTime;
+    metroOriginTime = downbeatTime > 0 ? downbeatTime : ctx.currentTime;
+    if (downbeatTime > 0) {
+      // Clicks up to 12 ms ahead survived cancelFutureClicks(); go on after them.
+      const elapsed = ctx.currentTime + 0.012 - metroOriginTime;
+      metroClickIndex = Math.max(0, Math.floor(elapsed / interval) + 1);
+    }
     countInEndTime = metroOriginTime + clicks * interval;
     metroClockActive = true;
     pumpMetronome();
@@ -1912,9 +1862,8 @@
         if (!bytes || bytes.byteLength === 0) {
           throw new Error("SoundFont file is empty");
         }
-        if (typeof api.resetSoundFonts === "function") {
-          api.resetSoundFonts();
-        }
+        // Replaces the loaded bank. resetSoundFonts() would report soundFontLoaded
+        // before this one is in.
         if (!api.loadSoundFont(bytes, false)) {
           throw new Error("Unsupported SoundFont format");
         }
@@ -1965,9 +1914,6 @@
         bytes.set(new Uint8Array(parts[i]), offset);
         offset += parts[i].byteLength;
       }
-      if (typeof api.resetSoundFonts === "function") {
-        api.resetSoundFonts();
-      }
       if (!api.loadSoundFont(bytes, false)) {
         throw new Error("Unsupported SoundFont format");
       }
@@ -2013,11 +1959,10 @@
       }
       const tick = Number(pos.currentTick);
       if (Number.isFinite(tick)) {
-        // A pause at the loop end seeks AlphaTab back onto the cursor beat —
-        // the last note. Ignore that tick until the next pass is actually playing.
+        // The range end is reported too, right before the wrap. It is already the
+        // bar after the loop and must not reach the UI or the next Play.
         const staleLoopEnd =
           pendingLoop.enabled &&
-          (loopRestartInProgress || softLoopEnding || countInPhase) &&
           tick + 1 >= endTickForBar(pendingLoop.startBar, pendingLoop.endBar);
         // A loop wrap seeks backward. The old tick must not keep the cursor pinned.
         if (!staleLoopEnd && (tick > lastPlaybackTick || tick + 1 < lastPlaybackTick)) {
@@ -2036,24 +1981,11 @@
           !countInPhase &&
           isPlayerPlaying() &&
           Number.isFinite(tick) &&
-          tick + quarterTickResolution() / 2 < loopEnd &&
-          // The seek reports the loop head immediately. Releasing here lets
-          // AlphaTab's following stop() look like a real pause.
-          nowMs() - seamlessRestartAtMs > 400
+          tick + quarterTickResolution() / 2 < loopEnd
         ) {
           loopRestartInProgress = false;
           softLoopEnding = false;
         }
-        return;
-      }
-      // Soft-catch the musical bar end before AlphaTab stop()/noteOffAll hard-cuts.
-      if (
-        wantPlayback &&
-        !countInPhase &&
-        Number.isFinite(tick) &&
-        tick >= loopEnd - 1
-      ) {
-        beginSoftLoopEnd();
       }
     });
   }
@@ -2106,11 +2038,13 @@
     });
 
     api = instance;
+    // GP8 files with an audio track carry sync points. Our metronome, the bar times and
+    // setSyncSpeedRatio all count in score tempo, so the synth has to as well.
+    instance.useSyncPoints = false;
     // Apply theme Colors before any score layout bakes colorOverride (watermark).
     applyNotationTheme(darkTheme, false);
-    installCanvasColorReuseFix(instance);
 
-    // AlphaTab 1.8 exposes soundFontLoaded + error, not soundFontLoadFailed on the API.
+    // A SoundFont that cannot be read fires error first, then soundFontLoadFailed.
     onEvent(instance.error, function (e) {
       const message = eventMessage(e, "AlphaTab error");
       if (message === "Error") {
@@ -2124,10 +2058,7 @@
         notifySoundFontFailed(eventMessage(e, "SoundFont load failed"), false);
         return;
       }
-      notifySoundFontFailed(
-        eventMessage(e, "SoundFont load failed") + " — using built-in soundfont",
-        true
-      );
+      notifySoundFontFailed(eventMessage(e, "SoundFont load failed"), true);
     });
     onEvent(instance.soundFontLoaded, function () {
       if (loadingSoundFontKey) {
@@ -2143,7 +2074,7 @@
       scoreReady = true;
       // Replace GP-embedded blacks + apply theme; renderTracks follows in applyAllPendingSettings.
       applyNotationTheme(darkTheme, false);
-      installCanvasColorReuseFix(instance);
+      showAllBarNumbers();
       try {
         const tempo = Number(instance.score && instance.score.tempo);
         if (tempo > 0) {
@@ -2166,7 +2097,6 @@
     });
 
     onEvent(instance.postRenderFinished, function () {
-      installCanvasColorReuseFix(instance);
       if (pendingLoop.enabled) {
         highlightLoopBars(pendingLoop.startBar, pendingLoop.endBar);
       }
@@ -2184,10 +2114,6 @@
           ? alphaTab.synth.PlayerState.Playing
           : 1;
       const playing = args && args.state === Playing;
-      // Finish-stop can arrive after the seek already reported the loop head
-      // and dropped the latch. It is still the previous pass, not a user pause.
-      const staleSeamlessStop =
-        !playing && seamlessLoopResumeWanted() && nowMs() - seamlessRestartAtMs < 600;
       if (!playing) {
         // Count-in is the metronome clock with the score still stopped.
         // A pause or loop wrap must not kill that clock before the "1".
@@ -2196,14 +2122,12 @@
           (countInPhase ||
             countInHandoffSent ||
             nowMs() < clickClockHoldUntilMs ||
-            staleSeamlessStop ||
             (pendingLoop.enabled && (loopRestartInProgress || softLoopEnding)));
         if (!restHoldActive && !keepClickClock) {
           stopMetronomeClock();
           clearSubdivisionClicks();
         }
       } else {
-        seamlessResumeQueued = false;
         ensureClickAudio();
         // Musical range starts when we enter Playing outside count-in.
         // Only anchor once per pass — re-entry must not reset the clock.
@@ -2225,16 +2149,9 @@
           }
         }
       }
-      if (
-        ((loopRestartInProgress || restHoldActive || softLoopEnding) && !playing) ||
-        staleSeamlessStop
-      ) {
+      if ((loopRestartInProgress || restHoldActive || softLoopEnding) && !playing) {
+        // The range end stops the player before the count-in; that is no pause.
         syncNotationInteractive();
-        // Range finish stop() lands after the seamless seek. Play again or the
-        // cursor sits on the first beat with the synth paused.
-        if (loopRestartInProgress || softLoopEnding || staleSeamlessStop) {
-          ensureSeamlessLoopPlaying();
-        }
         return;
       }
       syncNotationInteractive();
@@ -2245,13 +2162,18 @@
       if (loopRestartInProgress || softLoopEnding || countInPhase) {
         return;
       }
-      clearSubdivisionClicks();
-      endCountInPhase();
-      // Fallback if positionChanged missed the bar line.
+      // Fires at the audible range end and, when the player stops there, before
+      // playerStateChanged reports that stop.
       if (wantPlayback && pendingLoop.enabled) {
-        beginSoftLoopEnd();
+        if (api.isLooping) {
+          onSeamlessLoopWrap();
+        } else {
+          restartLoopWithCountIn();
+        }
         return;
       }
+      clearSubdivisionClicks();
+      endCountInPhase();
       clearLoopRestartTimer();
       stopMetronomeClock();
       wantPlayback = false;
@@ -2386,7 +2308,9 @@
         clearLoopRestartTimer();
         stopMetronomeClock();
         endCountInPhase();
-        api.load(base64ToArrayBuffer(base64));
+        const bytes = base64ToArrayBuffer(base64);
+        numberAllBars = isGuitarPro3To5(bytes);
+        api.load(bytes);
       } catch (e) {
         setStatus(String(e && e.message ? e.message : e), true);
         notifyNative("error", { message: String(e) });
@@ -2424,7 +2348,6 @@
     },
     pause: function () {
       wantPlayback = false;
-      seamlessResumeQueued = false;
       softLoopEnding = false;
       loopRestartInProgress = false;
       loopResumeTick = -1;
@@ -2441,7 +2364,6 @@
     },
     stop: function () {
       wantPlayback = false;
-      seamlessResumeQueued = false;
       softLoopEnding = false;
       loopRestartInProgress = false;
       loopResumeTick = -1;
@@ -2587,11 +2509,13 @@
 
     setCountIn: function (enabled) {
       pendingCountInEnabled = !!enabled;
+      applyLoopMode();
       applyPendingMetronome();
     },
 
     setCountInOneTime: function (oneTime) {
       pendingCountInOneTime = !!oneTime;
+      applyLoopMode();
     },
 
     setTranspose: function (semitones) {

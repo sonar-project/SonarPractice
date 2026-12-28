@@ -168,7 +168,7 @@ class ReminderController : public QObject {
     DayCompletionSummary summarizeDay(const QDate &date) const;
     static QString statusKey(ReminderCompletionEvaluator::Status status);
     static void applyScheduleType(const QString &scheduleType, const QDate &date,
-                                  class Reminder &reminder, int intervalDays = 0,
+                                  struct Reminder &reminder, int intervalDays = 0,
                                   int weekday = -1);
     static QString scheduleTypeFromReminder(const Reminder &reminder);
 

@@ -22,8 +22,8 @@ ReminderController::ReminderController(IReminderRepository &reminderRepo,
                                        IReminderCompletionRepository &completionRepo,
                                        ISongRepository &songRepo,
                                        PracticeAssetController &assetController, QObject *parent)
-    : QObject(parent), m_reminderRepo(reminderRepo), m_conditionRepo(conditionRepo),
-      m_journalRepo(journalRepo), m_completionRepo(completionRepo), m_assetController(assetController),
+    : QObject(parent), m_assetController(assetController), m_reminderRepo(reminderRepo),
+      m_conditionRepo(conditionRepo), m_journalRepo(journalRepo), m_completionRepo(completionRepo),
       m_songReminders(reminderRepo, conditionRepo, &songRepo, this), m_dayReminders(this),
       m_filterDate(QDate::currentDate()) {}
 
@@ -138,7 +138,7 @@ QList<ReminderDayEntry> ReminderController::loadDayEntries(const QDate &date) {
 
 QString ReminderController::practiceLabel(const QString &songTitle, int startBar, int endBar,
                                           int minBpm) const {
-    const QString name = songTitle.trimmed();
+    QString name = songTitle.trimmed();
     if (name.isEmpty()) {
         return {};
     }
@@ -564,7 +564,7 @@ ReminderController::DayCompletionSummary ReminderController::summarizeDay(const 
     summary.practiced = !journalEntries.isEmpty();
 
     const QList<ReminderDayEntry> reminders = m_reminderRepo.listForDateWithSong(date);
-    summary.dueCount = reminders.size();
+    summary.dueCount = static_cast<int>(reminders.size());
 
     for (const ReminderDayEntry &entry : reminders) {
         const DayReminderModel::DayReminderCompletion info = completionForReminder(entry, date);

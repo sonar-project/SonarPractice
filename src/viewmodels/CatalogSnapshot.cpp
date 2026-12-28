@@ -16,21 +16,25 @@ CatalogSnapshot CatalogSnapshot::load(const Dependencies &deps) {
 
     snapshot.m_songs = deps.songRepo.getAllSongs();
 
-    for (const Artist &artist : deps.artistRepo.getAllArtists()) {
+    const QList<Artist> artists = deps.artistRepo.getAllArtists();
+    for (const Artist &artist : artists) {
         snapshot.m_artists.insert(artist.id, artist);
     }
 
-    for (const LinkGroup &group : deps.linkGroupRepo.getAllGroups()) {
+    const QList<LinkGroup> groups = deps.linkGroupRepo.getAllGroups();
+    for (const LinkGroup &group : groups) {
         snapshot.m_groupByPrimarySong.insert(group.primarySongId, group);
         snapshot.m_groupByPrimaryMedia.insert(group.primaryMediaId, group);
     }
 
-    for (const MediaFile &media : deps.mediaFileRepo.getAllMediaFiles()) {
+    const QList<MediaFile> mediaFiles = deps.mediaFileRepo.getAllMediaFiles();
+    for (const MediaFile &media : mediaFiles) {
         snapshot.m_mediaById.insert(media.id, media);
         snapshot.m_mediaBySong[media.songId].append(media);
     }
 
-    for (const auto &[primaryId, secondaryId] : deps.fileRelationRepo.getAllRelationPairs()) {
+    const auto relationPairs = deps.fileRelationRepo.getAllRelationPairs();
+    for (const auto &[primaryId, secondaryId] : relationPairs) {
         snapshot.m_secondaryMediaIds.insert(secondaryId);
         snapshot.m_primaryBySecondary.insert(secondaryId, primaryId);
 
@@ -104,12 +108,12 @@ QList<MediaFile> CatalogSnapshot::linkedMedia(qlonglong primaryMediaId) const {
 
 QList<MediaFile> CatalogSnapshot::groupMediaFor(qlonglong songId) const {
     const qlonglong hubSongId = resolveHubSongId(songId);
-    const QList<MediaFile> ownFiles = mediaBySongId(hubSongId);
+    QList<MediaFile> ownFiles = mediaBySongId(hubSongId);
     if (ownFiles.isEmpty()) {
         return {};
     }
 
-    const MediaFile &primaryMedia = ownFiles.first();
+    const MediaFile &primaryMedia = ownFiles.constFirst();
     const QList<MediaFile> linked = linkedMedia(primaryMedia.id);
     if (linked.isEmpty() && ownFiles.size() > 1) {
         return ownFiles;

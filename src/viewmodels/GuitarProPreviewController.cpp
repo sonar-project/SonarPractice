@@ -799,7 +799,7 @@ void GuitarProPreviewController::handlePlayerEvent(const QString &json) {
         if (!names.isEmpty()) {
             QStringList trackNames;
             trackNames.reserve(names.size());
-            for (const QJsonValue &v : names) {
+            for (const auto &v : names) {
                 trackNames.append(v.toString());
             }
             if (m_trackNames != trackNames) {

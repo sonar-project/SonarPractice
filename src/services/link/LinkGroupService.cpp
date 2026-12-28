@@ -4,6 +4,7 @@
 
 #include <QHash>
 #include <QVariantMap>
+#include <utility>
 
 namespace {
 
@@ -239,7 +240,7 @@ bool LinkGroupService::addSongsToGroup(qlonglong groupId, const QVariantList &so
     const QHash<qlonglong, qlonglong> mediaBySong = mediaIdsForSongs(requestedSongIds);
     bool anyAdded = false;
 
-    for (const qlonglong songId : requestedSongIds) {
+    for (const qlonglong songId : std::as_const(requestedSongIds)) {
         const auto iterator = mediaBySong.constFind(songId);
         if (iterator == mediaBySong.cend() || *iterator == group->primaryMediaId) {
             continue;

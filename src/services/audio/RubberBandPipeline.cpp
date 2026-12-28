@@ -65,7 +65,7 @@ bool RubberBandPipeline::stretch(const std::vector<float> &sourceInterleaved, in
 
     using RubberBand::RubberBandStretcher;
 
-    RubberBandStretcher stretcher(sampleRateHz, channelCountSize,
+    RubberBandStretcher stretcher(static_cast<std::size_t>(sampleRateHz), channelCountSize,
                                   RubberBandStretcher::OptionProcessOffline |
                                       RubberBandStretcher::OptionEngineFiner);
 

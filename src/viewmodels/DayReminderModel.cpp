@@ -8,6 +8,7 @@
 
 #include <QHash>
 #include <QVariantMap>
+#include <utility>
 
 DayReminderModel::DayReminderModel(QObject *parent) : QAbstractListModel(parent) {}
 
@@ -154,7 +155,7 @@ DayReminderModel::DayReminderRow DayReminderModel::rowFromEntry(const ReminderDa
 
 QString DayReminderModel::exerciseLabelFor(const DayReminderRow &row) {
     const QString song = row.songTitle.trimmed();
-    const QString title = row.reminderTitle.trimmed();
+    QString title = row.reminderTitle.trimmed();
     const QString prefix = song + QStringLiteral(" - ");
     if (!song.isEmpty() && title.startsWith(prefix, Qt::CaseInsensitive)) {
         return title.mid(prefix.size()).trimmed();
@@ -186,7 +187,7 @@ void DayReminderModel::rebuildCounts() {
     m_dailyCount = 0;
     m_periodicCount = 0;
 
-    for (const DayReminderRow &row : m_rows) {
+    for (const DayReminderRow &row : std::as_const(m_rows)) {
         if (row.isDaily) {
             ++m_dailyCount;
         } else {
@@ -205,7 +206,7 @@ void DayReminderModel::rebuildSongBlocks() {
 
     const auto appendExercise = [](QVariantList &blocks, QHash<qlonglong, int> &index,
                                    const DayReminderRow &row) {
-        const QVariantMap exercise = exerciseMap(row);
+        QVariantMap exercise = exerciseMap(row);
         const qlonglong groupId = row.groupSongId > 0 ? row.groupSongId : row.songId;
         const int existing = index.value(groupId, -1);
         if (existing < 0) {
@@ -215,18 +216,19 @@ void DayReminderModel::rebuildSongBlocks() {
             block.insert(QStringLiteral("baseBpm"), row.baseBpm);
             block.insert(QStringLiteral("exercises"), QVariantList{exercise});
             index.insert(groupId, static_cast<int>(blocks.size()));
-            blocks.append(block);
+            blocks.append(std::move(block));
             return;
         }
 
-        QVariantMap block = blocks.at(existing).toMap();
-        QVariantList exercises = block.value(QStringLiteral("exercises")).toList();
-        exercises.append(exercise);
-        block.insert(QStringLiteral("exercises"), exercises);
-        blocks[existing] = block;
+        // Take the values out before changing them, so that nothing shared has to detach.
+        QVariantMap block = std::exchange(blocks[existing], QVariant()).toMap();
+        QVariantList exercises = block.take(QStringLiteral("exercises")).toList();
+        exercises.append(std::move(exercise));
+        block.insert(QStringLiteral("exercises"), std::move(exercises));
+        blocks[existing] = std::move(block);
     };
 
-    for (const DayReminderRow &row : m_rows) {
+    for (const DayReminderRow &row : std::as_const(m_rows)) {
         if (row.isCompleted) {
             appendExercise(m_completedBlocks, completedIndex, row);
             ++m_completedExerciseCount;

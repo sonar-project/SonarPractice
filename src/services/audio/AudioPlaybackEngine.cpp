@@ -20,7 +20,6 @@ namespace {
 
     Q_LOGGING_CATEGORY(lcAudio, "sonarp.audio")
 
-    constexpr double kPercentToRatioDivisor = 100.0;
     constexpr qint64 kSinkBufferDurationUs = 200'000;
 
     float sampleFromBuffer(const QAudioBuffer &buffer, const SampleRequest &request) {
@@ -370,7 +369,7 @@ void AudioPlaybackEngine::preparePlaybackSegment() {
 void AudioPlaybackEngine::setOutputVolume(float volume) {
     m_outputVolume = qBound(0.f, volume, 1.f);
     if (m_audioSink != nullptr) {
-        m_audioSink->setVolume(m_outputVolume);
+        m_audioSink->setVolume(static_cast<qreal>(m_outputVolume));
     }
 }
 
@@ -735,7 +734,7 @@ bool AudioPlaybackEngine::ensureAudioSink() {
 
         connect(m_audioSink.get(), &QAudioSink::stateChanged, this,
                 &AudioPlaybackEngine::handleSinkStateChanged);
-        m_audioSink->setVolume(m_outputVolume);
+        m_audioSink->setVolume(static_cast<qreal>(m_outputVolume));
 
         qCInfo(lcAudio) << "audio sink created" << "device" << device.description() << "rate"
                         << sinkFormat.sampleRate() << "channels" << sinkFormat.channelCount()
@@ -854,7 +853,7 @@ void AudioPlaybackEngine::handleSinkStateChanged(QAudio::State state) {
  *
  * @param request The configuration settings to apply to the audio format.
  */
-void AudioPlaybackEngine::updatePlaybackFormat(SampleRequest request) {
+void AudioPlaybackEngine::updatePlaybackFormat(const SampleRequest &request) {
     m_audioFormat.setSampleRate(request.sampleRateHz);
     m_audioFormat.setChannelCount(request.channelCount);
     m_audioFormat.setSampleFormat(QAudioFormat::Int16);

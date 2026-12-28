@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QUrl>
+#include <utility>
 
 namespace {
 
@@ -187,16 +188,17 @@ QVariantList MediaFileListModel::filesForKind(const QString &mediaKind) const {
         if (f.mediaKind != kind)
             continue;
 
-        if (!songs.contains(f.songId)) {
+        auto snapshotIt = songs.find(f.songId);
+        if (snapshotIt == songs.end()) {
             SongSnapshot snapshot;
             if (const std::optional<Song> song = m_songRepo.getSong(f.songId)) {
                 snapshot.title = song->title;
                 snapshot.baseBpm = song->baseBpm;
             }
-            songs.insert(f.songId, snapshot);
+            snapshotIt = songs.emplace(f.songId, std::move(snapshot));
         }
 
-        const SongSnapshot snapshot = songs.value(f.songId);
+        const SongSnapshot &snapshot = *snapshotIt;
         QVariantMap entry;
         entry[QStringLiteral("mediaId")] = f.id;
         entry[QStringLiteral("songId")] = f.songId;
@@ -211,7 +213,7 @@ QVariantList MediaFileListModel::filesForKind(const QString &mediaKind) const {
         entry[QStringLiteral("displayName")] = displayNameForFile(f);
         entry[QStringLiteral("songTitle")] = snapshot.title;
         entry[QStringLiteral("baseBpm")] = snapshot.baseBpm;
-        result.append(entry);
+        result.append(std::move(entry));
     }
     return result;
 }
@@ -245,7 +247,7 @@ void MediaFileListModel::reload() {
         allFiles.append(linked);
     }
 
-    m_files = allFiles;
+    m_files = std::move(allFiles);
     endResetModel();
 
     if (m_files.size() != oldCount)

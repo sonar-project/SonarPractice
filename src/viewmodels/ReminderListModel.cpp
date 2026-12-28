@@ -12,6 +12,7 @@
 #include "interfaces/ISongRepository.h"
 
 #include <QDate>
+#include <utility>
 
 ReminderListModel::ReminderListModel(IReminderRepository &reminderRepo,
                                      IReminderConditionRepository &conditionRepo,
@@ -117,7 +118,7 @@ void ReminderListModel::reload() {
 
     m_rows.reserve(reminders.size());
 
-    for (const Reminder &reminder : reminders) {
+    for (const Reminder &reminder : std::as_const(reminders)) {
         ReminderRow row;
         row.id = reminder.id;
         row.songId = reminder.songId;

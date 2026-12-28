@@ -41,7 +41,7 @@ This file summarizes licenses and linking for dependencies bundled with or requi
 
 ## alphaTab (optional interactive GP player)
 
-- **Upstream:** [coderline/alphaTab](https://github.com/CoderLine/alphaTab) (vendored under `third_party/alphatab` / `src/ui/web/alphatab`, currently **1.8.4**).
+- **Upstream:** [coderline/alphaTab](https://github.com/CoderLine/alphaTab) (vendored under `third_party/alphatab` / `src/ui/web/alphatab`, currently **1.10.0**).
 - **Use:** Score + tablature rendering and MIDI playback inside an embedded Qt WebEngine view.
 - **License:** **Mozilla Public License 2.0** (see `src/ui/web/alphatab/ALPHATAB_LICENSE`).
 - **Bundled assets:**

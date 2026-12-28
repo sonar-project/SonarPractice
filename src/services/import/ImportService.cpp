@@ -268,7 +268,7 @@ namespace {
         result.importRoot = fileEntry.importRoot;
         result.sourceRelativePath = fileEntry.sourceRelativePath;
         result.mediaKind = resolvedKind;
-        result.songTitle = songTitle;
+        result.songTitle = std::move(songTitle);
         result.message = ImportService::tr("Imported successfully");
         return result;
     }
@@ -818,7 +818,7 @@ void ImportService::storeFailureDetails(const QList<ImportFailureDetail> &failur
     });
 
     m_lastFailureReasonSummary.reserve(reasons.size());
-    for (const QString &reason : reasons) {
+    for (const QString &reason : std::as_const(reasons)) {
         m_lastFailureReasonSummary.append(
             tr("%1 (%2)").arg(reason).arg(reasonCounts.value(reason)));
     }

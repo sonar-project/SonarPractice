@@ -14,7 +14,7 @@ class BiquadFilter {
         double qFactor{0.7};     // Quality factor
     };
 
-    void configure(Type type, Filter filter);
+    void configure(Type type, const Filter &filter);
     void reset();
     void process(std::vector<float> &interleavedSamples, size_t channelCount);
 

@@ -1,7 +1,6 @@
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
-#include <QFileInfo>
 #include <QIcon>
 #include <QLoggingCategory>
 #include <QQmlApplicationEngine>
@@ -36,25 +35,6 @@ namespace {
 
     void logStartupCheckpoint(QElapsedTimer &timer, const char *label) {
         qCInfo(lcStartup) << label << timer.elapsed() << "ms";
-    }
-
-    /**
-     * @brief Collects file and directory paths from command-line arguments.
-     * @param arguments Raw command-line arguments (without the program name).
-     * @return Absolute paths that exist on disk.
-     */
-    QStringList collectStartupPaths(const QStringList &arguments) {
-        QStringList paths;
-        paths.reserve(arguments.size());
-
-        for (const QString &arg : arguments) {
-            const QFileInfo info(arg);
-            if (info.exists() && (info.isFile() || info.isDir())) {
-                paths.append(info.absoluteFilePath());
-            }
-        }
-
-        return paths;
     }
 
 } // namespace
@@ -124,8 +104,6 @@ int main(int argc, char *argv[]) {
 #endif
     );
     StartupController startupController(appSettings, bootstrap);
-
-    const QStringList startupPaths = collectStartupPaths(QCoreApplication::arguments().mid(1));
 
     QQmlApplicationEngine engine;
 

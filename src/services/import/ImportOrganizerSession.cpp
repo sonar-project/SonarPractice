@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -27,13 +28,19 @@ namespace {
         return dir + QLatin1Char('/') + name;
     }
 
+    /// Name of a node without copying it; QHash::value() would copy the whole node.
+    template <typename Node> QStringView nodeName(const QHash<qint64, Node> &nodes, qint64 id) {
+        const auto it = nodes.constFind(id);
+        return it == nodes.cend() ? QStringView() : QStringView(it->name);
+    }
+
 } // namespace
 
 void ImportOrganizerSession::reset() {
     m_sourceNodes.clear();
     m_targetNodes.clear();
-    m_sourceRootChildren.clear();
-    m_targetRootChildren.clear();
+    m_sourceChildren.clear();
+    m_targetChildren.clear();
     m_filterMode = OrganizerFilterMode::All;
     m_searchText.clear();
     m_nextId = 1;
@@ -76,7 +83,7 @@ bool ImportOrganizerSession::buildSourceFromScan(const QStringList &paths,
                                                 const QStringList &allowedExtensions,
                                                 const std::atomic_bool *cancelRequested) {
     m_sourceNodes.clear();
-    m_sourceRootChildren.clear();
+    m_sourceChildren.clear();
 
     PathParams pathParams;
     pathParams.paths = paths;
@@ -121,7 +128,7 @@ bool ImportOrganizerSession::buildSourceFromScan(const QStringList &paths,
                 hashCounts[entry.hash] += 1;
             }
         }
-        scanned.append(entry);
+        scanned.append(std::move(entry));
     }
 
     QHash<QString, bool> firstDuplicateKept;
@@ -136,8 +143,7 @@ bool ImportOrganizerSession::buildSourceFromScan(const QStringList &paths,
 
     for (const ScannedFile &entry : scanned) {
         const QFileInfo info(entry.collected.absolutePath);
-        const QStringList segments = splitRelativePath(entry.collected.sourceRelativePath);
-        QStringList folderSegments = segments;
+        QStringList folderSegments = splitRelativePath(entry.collected.sourceRelativePath);
         QString fileName = info.fileName();
         if (!folderSegments.isEmpty()) {
             fileName = folderSegments.takeLast();
@@ -173,10 +179,7 @@ bool ImportOrganizerSession::buildSourceFromScan(const QStringList &paths,
             fileNode.checked = false;
         }
 
-        m_sourceNodes.insert(fileNode.id, fileNode);
-        if (fileNode.parentId == kRootNodeId) {
-            m_sourceRootChildren.append(fileNode.id);
-        }
+        insertNode(true, std::move(fileNode));
     }
 
     return !scanned.isEmpty();
@@ -208,11 +211,7 @@ qint64 ImportOrganizerSession::addTargetFolder(qint64 parentFolderId, const QStr
     folder.name = trimmed;
     folder.isFolder = true;
     folder.expanded = true;
-    m_targetNodes.insert(folder.id, folder);
-    if (parentId == kRootNodeId) {
-        m_targetRootChildren.append(folder.id);
-    }
-    return folder.id;
+    return insertNode(false, std::move(folder));
 }
 
 qint64 ImportOrganizerSession::resolveTargetFolderId(qint64 nodeId) const {
@@ -240,11 +239,12 @@ bool ImportOrganizerSession::mapNodes(const QList<qint64> &sourceNodeIds, qint64
     bool mappedAny = false;
     QList<qint64> mappedSourceIds;
     for (const qint64 sourceId : sourceNodeIds) {
-        if (!m_sourceNodes.contains(sourceId)) {
+        const auto sourceIt = m_sourceNodes.constFind(sourceId);
+        if (sourceIt == m_sourceNodes.cend()) {
             continue;
         }
 
-        const Node &source = m_sourceNodes.value(sourceId);
+        const Node &source = *sourceIt;
         if (source.isFolder) {
             if (deepCopyToTarget(sourceId, targetId, includeFolderWrapper, &mappedSourceIds) !=
                 kInvalidNodeId) {
@@ -258,7 +258,7 @@ bool ImportOrganizerSession::mapNodes(const QList<qint64> &sourceNodeIds, qint64
         }
     }
 
-    for (const qint64 mappedId : mappedSourceIds) {
+    for (const qint64 mappedId : std::as_const(mappedSourceIds)) {
         if (m_sourceNodes.contains(mappedId)) {
             removeNodeRecursive(true, mappedId);
         }
@@ -275,52 +275,53 @@ bool ImportOrganizerSession::unmapNodes(const QList<qint64> &targetNodeIds) {
     QList<qint64> ordered = targetNodeIds;
     // Unmap deeper nodes first by processing files then folders.
     std::ranges::sort(ordered, [this](qint64 a, qint64 b) {
-        const Node *na = m_targetNodes.contains(a) ? &m_targetNodes[a] : nullptr;
-        const Node *nb = m_targetNodes.contains(b) ? &m_targetNodes[b] : nullptr;
-        if (na == nullptr || nb == nullptr) {
-            return a > b;
-        }
-        return (!na->isFolder && nb->isFolder) || a > b;
+        const auto itA = m_targetNodes.constFind(a);
+        const auto itB = m_targetNodes.constFind(b);
+        // Unknown ids are skipped below; they only need a consistent place in the order.
+        const bool folderA = itA != m_targetNodes.cend() && itA->isFolder;
+        const bool folderB = itB != m_targetNodes.cend() && itB->isFolder;
+        return folderA != folderB ? folderB : a > b;
     });
 
-    for (const qint64 nodeId : ordered) {
-        if (!m_targetNodes.contains(nodeId) || nodeId == kRootNodeId) {
-            continue;
+    for (const qint64 nodeId : std::as_const(ordered)) {
+        if (unmapNode(nodeId)) {
+            unmappedAny = true;
         }
-        Node node = m_targetNodes.value(nodeId);
-        if (node.isExistingManaged && node.isFolder) {
-            // Keep preloaded empty folders; only unmap staged content under them.
-            QList<qint64> children = childIds(false, nodeId);
-            for (const qint64 childId : children) {
-                if (unmapNodes({childId})) {
-                    unmappedAny = true;
-                }
-            }
-            continue;
-        }
-
-        if (node.isFolder) {
-            QList<qint64> children = childIds(false, nodeId);
-            for (const qint64 childId : children) {
-                if (unmapNodes({childId})) {
-                    unmappedAny = true;
-                }
-            }
-            // Remove folder if it was created in this session and is now empty.
-            if (!node.isExistingManaged && childIds(false, nodeId).isEmpty()) {
-                removeNodeRecursive(false, nodeId);
-                unmappedAny = true;
-            }
-            continue;
-        }
-
-        restoreSourcePath(node);
-        removeNodeRecursive(false, nodeId);
-        unmappedAny = true;
     }
 
+    // One pass at the end is enough: it covers the whole tree.
     if (unmappedAny) {
         cleanupEmptyFolders(false, kRootNodeId);
+    }
+    return unmappedAny;
+}
+
+bool ImportOrganizerSession::unmapNode(qint64 nodeId) {
+    const auto nodeIt = m_targetNodes.constFind(nodeId);
+    if (nodeIt == m_targetNodes.cend() || nodeId == kRootNodeId) {
+        return false;
+    }
+
+    if (!nodeIt->isFolder) {
+        // Only adds to m_sourceNodes, the target node stays in place.
+        restoreSourcePath(*nodeIt);
+        removeNodeRecursive(false, nodeId);
+        return true;
+    }
+
+    // Unmapping children changes m_targetNodes, so nodeIt is not valid after that.
+    const bool isExistingManaged = nodeIt->isExistingManaged;
+    bool unmappedAny = false;
+    const QList<qint64> children = childIds(false, nodeId);
+    for (const qint64 childId : children) {
+        if (unmapNode(childId)) {
+            unmappedAny = true;
+        }
+    }
+    // Keep preloaded folders; remove folders created in this session once they are empty.
+    if (!isExistingManaged && !hasChildren(false, nodeId)) {
+        removeNodeRecursive(false, nodeId);
+        unmappedAny = true;
     }
     return unmappedAny;
 }
@@ -413,7 +414,7 @@ ImportOrganizerSession::targetFlatRows() const {
     rootRow.name = root->name;
     rootRow.isFolder = true;
     rootRow.expanded = root->expanded;
-    rootRow.hasChildren = !m_targetRootChildren.isEmpty();
+    rootRow.hasChildren = hasChildren(false, kRootNodeId);
     rows.append(rootRow);
     if (root->expanded) {
         buildFlat(false, kRootNodeId, 1, rows);
@@ -428,7 +429,13 @@ QList<OrganizerPlannedEntry> ImportOrganizerSession::collectPlannedEntries() con
 }
 
 int ImportOrganizerSession::plannedFileCount() const {
-    return static_cast<int>(collectPlannedEntries().size());
+    int count = 0;
+    for (const Node &node : m_targetNodes) {
+        if (!node.isFolder) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 int ImportOrganizerSession::sourceFileCount() const {
@@ -475,48 +482,30 @@ const ImportOrganizerSession::Node *ImportOrganizerSession::nodeById(qint64 id) 
     return nullptr;
 }
 
+qint64 ImportOrganizerSession::insertNode(bool sourceSide, Node &&node) {
+    const qint64 id = node.id;
+    (sourceSide ? m_sourceChildren : m_targetChildren)[node.parentId].append(id);
+    (sourceSide ? m_sourceNodes : m_targetNodes).emplace(id, std::move(node));
+    return id;
+}
+
+QList<qint64> ImportOrganizerSession::unsortedChildIds(bool sourceSide, qint64 parentId) const {
+    return (sourceSide ? m_sourceChildren : m_targetChildren).value(parentId);
+}
+
+bool ImportOrganizerSession::hasChildren(bool sourceSide, qint64 parentId) const {
+    return (sourceSide ? m_sourceChildren : m_targetChildren).contains(parentId);
+}
+
 QList<qint64> ImportOrganizerSession::childIds(bool sourceSide, qint64 parentId) const {
-    if (sourceSide) {
-        if (parentId == kRootNodeId) {
-            return m_sourceRootChildren;
-        }
-        QList<qint64> children;
-        for (auto it = m_sourceNodes.constBegin(); it != m_sourceNodes.constEnd(); ++it) {
-            if (it->parentId == parentId) {
-                children.append(it.key());
-            }
-        }
-        std::ranges::sort(children, [this](qint64 a, qint64 b) {
-            return m_sourceNodes.value(a).name.localeAwareCompare(m_sourceNodes.value(b).name) < 0;
-        });
+    QList<qint64> children = unsortedChildIds(sourceSide, parentId);
+    if (sourceSide && parentId == kRootNodeId) {
+        // The top level of the source keeps the scan order.
         return children;
     }
-
-    if (parentId == kRootNodeId) {
-        QList<qint64> children = m_targetRootChildren;
-        // Also include nodes that claim parent root but weren't tracked (defensive).
-        for (auto it = m_targetNodes.constBegin(); it != m_targetNodes.constEnd(); ++it) {
-            if (it.key() == kRootNodeId) {
-                continue;
-            }
-            if (it->parentId == kRootNodeId && !children.contains(it.key())) {
-                children.append(it.key());
-            }
-        }
-        std::ranges::sort(children, [this](qint64 a, qint64 b) {
-            return m_targetNodes.value(a).name.localeAwareCompare(m_targetNodes.value(b).name) < 0;
-        });
-        return children;
-    }
-
-    QList<qint64> children;
-    for (auto it = m_targetNodes.constBegin(); it != m_targetNodes.constEnd(); ++it) {
-        if (it.key() != kRootNodeId && it->parentId == parentId) {
-            children.append(it.key());
-        }
-    }
-    std::ranges::sort(children, [this](qint64 a, qint64 b) {
-        return m_targetNodes.value(a).name.localeAwareCompare(m_targetNodes.value(b).name) < 0;
+    const QHash<qint64, Node> &nodes = sourceSide ? m_sourceNodes : m_targetNodes;
+    std::ranges::stable_sort(children, [&nodes](qint64 a, qint64 b) {
+        return QString::localeAwareCompare(nodeName(nodes, a), nodeName(nodes, b)) < 0;
     });
     return children;
 }
@@ -538,29 +527,18 @@ qint64 ImportOrganizerSession::ensureFolderPath(bool sourceSide, qint64 parentId
         folder.isFolder = true;
         folder.expanded = true;
 
-        if (sourceSide) {
-            m_sourceNodes.insert(folder.id, folder);
-            if (current == kRootNodeId) {
-                m_sourceRootChildren.append(folder.id);
-            }
-        } else {
-            m_targetNodes.insert(folder.id, folder);
-            if (current == kRootNodeId) {
-                m_targetRootChildren.append(folder.id);
-            }
-        }
-        current = folder.id;
+        current = insertNode(sourceSide, std::move(folder));
     }
     return current;
 }
 
 qint64 ImportOrganizerSession::findChildFolder(bool sourceSide, qint64 parentId,
                                                const QString &name) const {
-    const QList<qint64> children = childIds(sourceSide, parentId);
+    const QList<qint64> children = unsortedChildIds(sourceSide, parentId);
     const QHash<qint64, Node> &nodes = sourceSide ? m_sourceNodes : m_targetNodes;
     for (const qint64 childId : children) {
-        const Node &child = nodes.value(childId);
-        if (child.isFolder && child.name == name) {
+        const auto child = nodes.constFind(childId);
+        if (child != nodes.cend() && child->isFolder && child->name == name) {
             return childId;
         }
     }
@@ -572,30 +550,33 @@ void ImportOrganizerSession::removeNodeRecursive(bool sourceSide, qint64 nodeId)
         return;
     }
 
-    const QList<qint64> children = childIds(sourceSide, nodeId);
+    // Take the list out first, so that children do not have to remove themselves from it.
+    const QList<qint64> children = (sourceSide ? m_sourceChildren : m_targetChildren).take(nodeId);
     for (const qint64 childId : children) {
         removeNodeRecursive(sourceSide, childId);
     }
 
     QHash<qint64, Node> &nodes = sourceSide ? m_sourceNodes : m_targetNodes;
-    QList<qint64> &rootChildren = sourceSide ? m_sourceRootChildren : m_targetRootChildren;
-
     const auto it = nodes.constFind(nodeId);
     if (it == nodes.cend()) {
         return;
     }
     const qint64 parentId = it->parentId;
-    nodes.remove(nodeId);
-    rootChildren.removeAll(nodeId);
+    nodes.erase(it);
 
-    if (!sourceSide && parentId != kRootNodeId && parentId != kInvalidNodeId) {
-        // parent list is recomputed via parentId scan
-        Q_UNUSED(parentId);
+    QHash<qint64, QList<qint64>> &childLists = sourceSide ? m_sourceChildren : m_targetChildren;
+    const auto siblings = childLists.find(parentId);
+    if (siblings != childLists.end()) {
+        siblings->removeOne(nodeId);
+        // hasChildren() relies on empty lists not being kept.
+        if (siblings->isEmpty()) {
+            childLists.erase(siblings);
+        }
     }
 }
 
 void ImportOrganizerSession::cleanupEmptyFolders(bool sourceSide, qint64 parentId) {
-    QList<qint64> children = childIds(sourceSide, parentId);
+    const QList<qint64> children = unsortedChildIds(sourceSide, parentId);
     for (const qint64 childId : children) {
         const Node *child = nullptr;
         if (sourceSide) {
@@ -612,7 +593,7 @@ void ImportOrganizerSession::cleanupEmptyFolders(bool sourceSide, qint64 parentI
             continue;
         }
         cleanupEmptyFolders(sourceSide, childId);
-        if (childIds(sourceSide, childId).isEmpty()) {
+        if (!hasChildren(sourceSide, childId)) {
             removeNodeRecursive(sourceSide, childId);
         }
     }
@@ -621,10 +602,12 @@ void ImportOrganizerSession::cleanupEmptyFolders(bool sourceSide, qint64 parentI
 qint64 ImportOrganizerSession::deepCopyToTarget(qint64 sourceNodeId, qint64 targetParentId,
                                                 bool includeFolderWrapper,
                                                 QList<qint64> *mappedSourceIds) {
-    if (!m_sourceNodes.contains(sourceNodeId)) {
+    const auto sourceIt = m_sourceNodes.constFind(sourceNodeId);
+    if (sourceIt == m_sourceNodes.cend()) {
         return kInvalidNodeId;
     }
-    const Node source = m_sourceNodes.value(sourceNodeId);
+    // Copying only adds to m_targetNodes, so references into m_sourceNodes stay valid.
+    const Node &source = *sourceIt;
 
     if (source.isFolder) {
         qint64 folderTargetId = targetParentId;
@@ -637,17 +620,18 @@ qint64 ImportOrganizerSession::deepCopyToTarget(qint64 sourceNodeId, qint64 targ
                 folder.name = source.name;
                 folder.isFolder = true;
                 folder.expanded = true;
-                m_targetNodes.insert(folder.id, folder);
-                if (targetParentId == kRootNodeId) {
-                    m_targetRootChildren.append(folder.id);
-                }
-                folderTargetId = folder.id;
+                folderTargetId = insertNode(false, std::move(folder));
             }
         }
 
         bool copiedAny = false;
-        for (const qint64 childId : childIds(true, sourceNodeId)) {
-            const Node &child = m_sourceNodes.value(childId);
+        const QList<qint64> children = childIds(true, sourceNodeId);
+        for (const qint64 childId : children) {
+            const auto childIt = m_sourceNodes.constFind(childId);
+            if (childIt == m_sourceNodes.cend()) {
+                continue;
+            }
+            const Node &child = *childIt;
             if (child.isFolder) {
                 if (deepCopyToTarget(childId, folderTargetId, true, mappedSourceIds) !=
                     kInvalidNodeId) {
@@ -667,12 +651,14 @@ qint64 ImportOrganizerSession::deepCopyToTarget(qint64 sourceNodeId, qint64 targ
     // Avoid colliding file names in the same target folder by appending _verN at plan time.
     QString targetName = source.name;
     {
+        const QList<qint64> siblings = unsortedChildIds(false, targetParentId);
         int counter = 1;
         while (true) {
             bool nameTaken = false;
-            for (const qint64 childId : childIds(false, targetParentId)) {
-                const Node &child = m_targetNodes.value(childId);
-                if (!child.isFolder && child.name == targetName) {
+            for (const qint64 childId : siblings) {
+                const auto child = m_targetNodes.constFind(childId);
+                if (child != m_targetNodes.cend() && !child->isFolder &&
+                    child->name == targetName) {
                     nameTaken = true;
                     break;
                 }
@@ -697,22 +683,18 @@ qint64 ImportOrganizerSession::deepCopyToTarget(qint64 sourceNodeId, qint64 targ
     Node fileNode = source;
     fileNode.id = nextId();
     fileNode.parentId = targetParentId;
-    fileNode.name = targetName;
+    fileNode.name = std::move(targetName);
     fileNode.isFolder = false;
     fileNode.isExistingManaged = false;
-    m_targetNodes.insert(fileNode.id, fileNode);
-    if (targetParentId == kRootNodeId) {
-        m_targetRootChildren.append(fileNode.id);
-    }
+    const qint64 fileNodeId = insertNode(false, std::move(fileNode));
     if (mappedSourceIds != nullptr) {
         mappedSourceIds->append(sourceNodeId);
     }
-    return fileNode.id;
+    return fileNodeId;
 }
 
 void ImportOrganizerSession::restoreSourcePath(const Node &fileNode) {
-    const QStringList segments = splitRelativePath(fileNode.sourceDisplayPath);
-    QStringList folderSegments = segments;
+    QStringList folderSegments = splitRelativePath(fileNode.sourceDisplayPath);
     QString fileName = fileNode.name;
     if (!folderSegments.isEmpty()) {
         fileName = folderSegments.takeLast();
@@ -724,19 +706,21 @@ void ImportOrganizerSession::restoreSourcePath(const Node &fileNode) {
     Node restored = fileNode;
     restored.id = nextId();
     restored.parentId = folderSegments.isEmpty() ? kRootNodeId : parentId;
-    restored.name = fileName;
+    restored.name = std::move(fileName);
     restored.isFolder = false;
     restored.checked = true;
-    m_sourceNodes.insert(restored.id, restored);
-    if (restored.parentId == kRootNodeId) {
-        m_sourceRootChildren.append(restored.id);
-    }
+    insertNode(true, std::move(restored));
 }
 
 void ImportOrganizerSession::collectPlannedRecursive(qint64 parentId, const QString &relativeDir,
                                                      QList<OrganizerPlannedEntry> &out) const {
-    for (const qint64 childId : childIds(false, parentId)) {
-        const Node &child = m_targetNodes.value(childId);
+    const QList<qint64> children = childIds(false, parentId);
+    for (const qint64 childId : children) {
+        const auto childIt = m_targetNodes.constFind(childId);
+        if (childIt == m_targetNodes.cend()) {
+            continue;
+        }
+        const Node &child = *childIt;
         if (child.isFolder) {
             collectPlannedRecursive(childId, joinRelative(relativeDir, child.name), out);
             continue;
@@ -746,13 +730,14 @@ void ImportOrganizerSession::collectPlannedRecursive(qint64 parentId, const QStr
         entry.importRoot = child.importRoot;
         entry.sourceRelativePath = joinRelative(relativeDir, child.name);
         entry.fileHash = child.fileHash;
-        out.append(entry);
+        out.append(std::move(entry));
     }
 }
 
 void ImportOrganizerSession::buildFlat(bool sourceSide, qint64 parentId, int depth,
                                        QList<FlatRow> &out) const {
-    for (const qint64 childId : childIds(sourceSide, parentId)) {
+    const QList<qint64> children = childIds(sourceSide, parentId);
+    for (const qint64 childId : children) {
         const Node *child = nullptr;
         if (sourceSide) {
             const auto it = m_sourceNodes.constFind(childId);
@@ -783,11 +768,11 @@ void ImportOrganizerSession::buildFlat(bool sourceSide, qint64 parentId, int dep
         row.isExistingManaged = child->isExistingManaged;
         row.checked = child->checked;
         row.expanded = child->expanded;
-        row.hasChildren = !childIds(sourceSide, childId).isEmpty();
+        row.hasChildren = hasChildren(sourceSide, childId);
         row.status = child->status;
         row.absolutePath = child->absolutePath;
         row.statusLabel = child->isFolder ? QString() : statusLabelFor(child->status);
-        out.append(row);
+        out.append(std::move(row));
 
         if (child->isFolder && child->expanded) {
             buildFlat(sourceSide, childId, depth + 1, out);
@@ -814,7 +799,8 @@ bool ImportOrganizerSession::nodeMatchesFilter(const Node &node) const {
 }
 
 bool ImportOrganizerSession::subtreeHasVisibleContent(bool sourceSide, qint64 nodeId) const {
-    for (const qint64 childId : childIds(sourceSide, nodeId)) {
+    const QList<qint64> children = unsortedChildIds(sourceSide, nodeId);
+    for (const qint64 childId : children) {
         const Node *child = nullptr;
         if (sourceSide) {
             const auto it = m_sourceNodes.constFind(childId);

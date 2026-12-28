@@ -13,6 +13,8 @@ class TestImportOrganizerSession : public QObject {
     void testBatchDuplicateChecksOnlyOne();
     void testAlreadyInDatabaseHiddenFromAllFilter();
     void testUnmapRestoresSource();
+    void testUnmapMixedFilesAndFolders();
+    void testUnmapNestedFolderKeepsPreloadedFolders();
     void testUsesOrganizerFalseForLink();
     void testImportEntriesUsesPlannedRelativePath();
 };

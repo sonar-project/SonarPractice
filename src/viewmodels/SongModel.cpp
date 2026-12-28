@@ -11,6 +11,7 @@
 #include "interfaces/ILinkGroupRepository.h"
 #include "interfaces/IMediaFileRepository.h"
 #include "interfaces/ISongRepository.h"
+#include <utility>
 
 namespace {
 
@@ -114,7 +115,9 @@ void SongModel::setSearchText(const QString &text) {
     emit searchTextChanged();
 }
 
-int SongModel::totalCount() const { return m_allRows.size() + m_secondaryRows.size(); }
+int SongModel::totalCount() const {
+    return static_cast<int>(m_allRows.size() + m_secondaryRows.size());
+}
 
 bool SongModel::hideContainers() const { return m_hideContainers; }
 
@@ -224,26 +227,26 @@ void SongModel::applyFilter() {
     };
 
     if (m_containersOnly) {
-        for (const SongRow &row : m_allRows) {
+        for (const SongRow &row : std::as_const(m_allRows)) {
             if (isContainerHub(row)) {
                 appendIfMatches(row);
             }
         }
     } else if (m_hideContainers) {
-        for (const SongRow &row : m_allRows) {
+        for (const SongRow &row : std::as_const(m_allRows)) {
             if (!isContainerHub(row)) {
                 appendIfMatches(row);
             }
         }
-        for (const SongRow &row : m_secondaryRows) {
+        for (const SongRow &row : std::as_const(m_secondaryRows)) {
             appendIfMatches(row);
         }
     } else {
-        for (const SongRow &row : m_allRows) {
+        for (const SongRow &row : std::as_const(m_allRows)) {
             appendIfMatches(row);
         }
 
-        for (const SongRow &row : m_secondaryRows) {
+        for (const SongRow &row : std::as_const(m_secondaryRows)) {
             if (m_expandAllGroups) {
                 appendIfMatches(row);
             }

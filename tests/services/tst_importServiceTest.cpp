@@ -393,7 +393,7 @@ void TestImportService::testCollectSupportedFilesPreservesMultipleSubfolderPaths
 
         const QString pathInsideRoot =
             file.sourceRelativePath.mid(rootFolderName.size() + 1);
-        const int slashIndex = pathInsideRoot.indexOf(QLatin1Char('/'));
+        const qsizetype slashIndex = pathInsideRoot.indexOf(QLatin1Char('/'));
         QVERIFY(slashIndex > 0);
         subfolders.insert(pathInsideRoot.left(slashIndex));
     }

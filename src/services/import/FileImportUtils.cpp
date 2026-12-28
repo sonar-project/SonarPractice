@@ -116,7 +116,7 @@ namespace FileImportUtils {
                         notifyFileFound(onFileFound, foundCount, absolutePath);
                     });
                 entries.append(directoryEntries);
-                foundCount = baseCount + directoryEntries.size();
+                foundCount = baseCount + static_cast<int>(directoryEntries.size());
                 continue;
             }
 

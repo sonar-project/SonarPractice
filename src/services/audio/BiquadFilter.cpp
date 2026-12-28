@@ -20,7 +20,7 @@ namespace {
  * @param filterType The type of filter (LowShelf, HighShelf, or Peaking).
  * @param filter A structure containing frequency, gain, Q factor, and sample rate settings.
  */
-void BiquadFilter::configure(Type filterType, Filter filter) {
+void BiquadFilter::configure(Type filterType, const Filter &filter) {
     m_type = filterType;
     m_sampleRateHz = filter.sampleRateHz;
     m_frequencyHz = clampFrequency(filter.sampleRateHz, filter.frequencyHz);

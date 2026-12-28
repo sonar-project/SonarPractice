@@ -87,7 +87,14 @@ class ImportOrganizerSession {
     [[nodiscard]] qint64 nextId();
     [[nodiscard]] Node *nodeById(qint64 id);
     [[nodiscard]] const Node *nodeById(qint64 id) const;
+    /// Single place that adds nodes, keeps the child lists in step. Returns the node id.
+    qint64 insertNode(bool sourceSide, Node &&node);
+    /// Children in display order. Use unsortedChildIds() where the order does not matter.
     [[nodiscard]] QList<qint64> childIds(bool sourceSide, qint64 parentId) const;
+    [[nodiscard]] QList<qint64> unsortedChildIds(bool sourceSide, qint64 parentId) const;
+    [[nodiscard]] bool hasChildren(bool sourceSide, qint64 parentId) const;
+    /// Unmaps one node with its content, without the final cleanup of empty folders.
+    bool unmapNode(qint64 nodeId);
     [[nodiscard]] qint64 ensureFolderPath(bool sourceSide, qint64 parentId,
                                           const QStringList &segments);
     [[nodiscard]] qint64 findChildFolder(bool sourceSide, qint64 parentId,
@@ -107,8 +114,9 @@ class ImportOrganizerSession {
 
     QHash<qint64, Node> m_sourceNodes;
     QHash<qint64, Node> m_targetNodes;
-    QList<qint64> m_sourceRootChildren;
-    QList<qint64> m_targetRootChildren;
+    /// Child ids by parent id in insertion order; parents without children have no entry.
+    QHash<qint64, QList<qint64>> m_sourceChildren;
+    QHash<qint64, QList<qint64>> m_targetChildren;
     QSet<QString> m_existingHashes;
     QString m_managedRootName{QStringLiteral("Library")};
     OrganizerFilterMode m_filterMode{OrganizerFilterMode::All};

@@ -199,6 +199,63 @@ void TestImportOrganizerSession::testUnmapRestoresSource() {
     QCOMPARE(session.sourceFileCount(), 1);
 }
 
+void TestImportOrganizerSession::testUnmapMixedFilesAndFolders() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString rootFile = tempDir.filePath(QStringLiteral("root.gp3"));
+    const QString nestedFile = tempDir.filePath(QStringLiteral("nested.gp3"));
+    QVERIFY(writeTextFile(rootFile, QByteArrayLiteral("root")));
+    QVERIFY(writeTextFile(nestedFile, QByteArrayLiteral("nested")));
+
+    ImportOrganizerSession session;
+    session.reset();
+    QVERIFY(session.buildSourceFromScan({rootFile, nestedFile}, {QStringLiteral("gp3")}));
+
+    // The file gets a lower id than the folder that is selected together with it.
+    QVERIFY(session.mapNodes({findSourceNodeByName(session, QStringLiteral("root.gp3"))},
+                             ImportOrganizerSession::kRootNodeId));
+    const qint64 folderId =
+        session.addTargetFolder(ImportOrganizerSession::kRootNodeId, QStringLiteral("Folder"));
+    QVERIFY(
+        session.mapNodes({findSourceNodeByName(session, QStringLiteral("nested.gp3"))}, folderId));
+    QCOMPARE(session.plannedFileCount(), 2);
+    QCOMPARE(session.collectPlannedEntries().size(), 2);
+
+    const qint64 fileId = findTargetNodeByName(session, QStringLiteral("root.gp3"));
+    QVERIFY(fileId > 0 && fileId < folderId);
+    QVERIFY(session.unmapNodes({folderId, fileId}));
+    QCOMPARE(session.plannedFileCount(), 0);
+    QCOMPARE(session.collectPlannedEntries().size(), 0);
+    QCOMPARE(session.sourceFileCount(), 2);
+}
+
+void TestImportOrganizerSession::testUnmapNestedFolderKeepsPreloadedFolders() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    QVERIFY(QDir(tempDir.path()).mkpath(QStringLiteral("Band/Live")));
+    QVERIFY(writeTextFile(tempDir.filePath(QStringLiteral("Band/one.gp3")), "one"));
+    QVERIFY(writeTextFile(tempDir.filePath(QStringLiteral("Band/Live/two.gp3")), "two"));
+
+    ImportOrganizerSession session;
+    session.reset();
+    session.preloadTargetFolders({QStringLiteral("Courses")});
+    QVERIFY(session.buildSourceFromScan({tempDir.path()}, {QStringLiteral("gp3")}));
+    const qsizetype sourceRowsBefore = session.sourceFlatRows().size();
+
+    const qint64 coursesId = findTargetNodeByName(session, QStringLiteral("Courses"));
+    QVERIFY(session.mapNodes({findSourceNodeByName(session, QStringLiteral("Band"))}, coursesId));
+    QCOMPARE(session.plannedFileCount(), 2);
+    QCOMPARE(session.sourceFlatRows().size(), 0);
+
+    QVERIFY(session.unmapNodes({coursesId}));
+    QCOMPARE(session.plannedFileCount(), 0);
+    QCOMPARE(session.sourceFlatRows().size(), sourceRowsBefore);
+    // Only the library root and the preloaded folder are left, and nothing remains to unmap.
+    QCOMPARE(session.targetFlatRows().size(), 2);
+    QCOMPARE(findTargetNodeByName(session, QStringLiteral("Courses")), coursesId);
+    QVERIFY(!session.unmapNodes({coursesId}));
+}
+
 void TestImportOrganizerSession::testUsesOrganizerFalseForLink() {
     QTemporaryFile settingsFile;
     QVERIFY(settingsFile.open());

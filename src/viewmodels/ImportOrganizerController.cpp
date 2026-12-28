@@ -101,11 +101,9 @@ void ImportOrganizerController::begin(const QStringList &paths) {
     emit selectionChanged();
 
     const QStringList allowed = m_dependencies.config.allowedFileTypes();
-    const QStringList pathsCopy = paths;
 
-    QThread *thread = QThread::create([this, pathsCopy, allowed]() {
-        const bool ok =
-            m_session.buildSourceFromScan(pathsCopy, allowed, &m_scanCancel);
+    QThread *thread = QThread::create([this, paths, allowed]() {
+        const bool ok = m_session.buildSourceFromScan(paths, allowed, &m_scanCancel);
         const QString message =
             ok ? QString()
                : (m_scanCancel.load(std::memory_order_acquire)
@@ -291,7 +289,8 @@ QStringList ImportOrganizerController::existingManagedFolderPaths() const {
         }
     }
 
-    for (const MediaFile &media : m_dependencies.mediaFileRepo.getAllMediaFiles()) {
+    const QList<MediaFile> mediaFiles = m_dependencies.mediaFileRepo.getAllMediaFiles();
+    for (const MediaFile &media : mediaFiles) {
         if (!media.isManaged) {
             continue;
         }
@@ -308,7 +307,8 @@ QStringList ImportOrganizerController::existingManagedFolderPaths() const {
 
 QSet<QString> ImportOrganizerController::existingHashes() const {
     QSet<QString> hashes;
-    for (const MediaFile &media : m_dependencies.mediaFileRepo.getAllMediaFiles()) {
+    const QList<MediaFile> mediaFiles = m_dependencies.mediaFileRepo.getAllMediaFiles();
+    for (const MediaFile &media : mediaFiles) {
         if (!media.fileHash.trimmed().isEmpty()) {
             hashes.insert(media.fileHash);
         }
