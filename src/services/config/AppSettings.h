@@ -81,6 +81,8 @@ class AppSettings : public QObject {
     [[nodiscard]] QString effectiveSoundFontPath() const;
     [[nodiscard]] static bool isValidSoundFontExtension(const QString &path);
     Q_INVOKABLE [[nodiscard]] static QString soundFontFileDialogFilter();
+    /// Local path of a file dialog URL, including Windows drives and network shares.
+    Q_INVOKABLE [[nodiscard]] static QString localPathFromUrl(const QUrl &url);
     /** App-data folder for custom SoundFonts (Linux: ~/.local/share/…, Windows: AppData/Local/…). */
     [[nodiscard]] static QString soundFontDirectory();
     /**

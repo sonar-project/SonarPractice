@@ -63,14 +63,6 @@ ApplicationWindow {
                              ctx.mediaId, ctx.sourceReminderId);
     }
 
-    function urlToLocalPath(url) {
-        const resolved = Qt.resolvedUrl(url);
-        const stringForm = resolved.toString();
-        if (stringForm.startsWith("file://"))
-            return decodeURIComponent(stringForm.slice(7));
-        return stringForm;
-    }
-
     function importPaths(paths) {
         if (!root.servicesReady || !paths || paths.length === 0)
             return;
@@ -445,7 +437,7 @@ ApplicationWindow {
         currentFolder: StandardPaths.standardLocations(StandardPaths.HomeLocation)[0]
 
         onAccepted: {
-            const paths = selectedFiles.map(url => root.urlToLocalPath(url));
+            const paths = selectedFiles.map(url => appSettings.localPathFromUrl(url));
             root.importPaths(paths);
         }
     }

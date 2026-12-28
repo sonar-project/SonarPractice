@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QTest>
 
 namespace {
@@ -102,6 +103,18 @@ void TestLibManager::testParseGP5File() {
 void TestLibManager::testParseGPFile() {
     parseAndVerify("testfile.gp", QStringLiteral("SonarPractice"), QStringLiteral("Example File 1"),
                    "GP");
+}
+
+void TestLibManager::testParseFileWithNonAsciiName() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    // Umlauts and characters outside of the Western Windows code page.
+    const QString path = tempDir.filePath(QStringLiteral("Böhse Onkelz - Тест.gp5"));
+    QVERIFY(QFile::copy(testDataPath("testfile.gp5"), path));
+
+    LibraryManager manager;
+    QVERIFY(manager.parseGuitarProFile(path).has_value());
+    QVERIFY(AsciiTabRenderer::loadFromFile(path).has_value());
 }
 
 void TestLibManager::testAsciiTabPreviewGp5() {

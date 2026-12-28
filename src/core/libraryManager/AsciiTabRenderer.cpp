@@ -12,6 +12,7 @@
 #include <libgp_parser/song.hpp>
 #include <libgp_parser/track.hpp>
 
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <algorithm>
 
@@ -67,7 +68,12 @@ namespace {
 } // namespace
 
 std::optional<AsciiTabRenderer::SongPreview> AsciiTabRenderer::loadFromFile(const QString &filePath) {
-    const auto result = libgp_parser::load_song(filePath.toStdString());
+    const QFileInfo fileInfo(filePath);
+    if (!fileInfo.isFile()) {
+        return std::nullopt;
+    }
+    // Not toStdString(), see LibraryManager::parseGuitarProFile().
+    const auto result = libgp_parser::load_song(fileInfo.filesystemFilePath());
     if (!result) {
         return std::nullopt;
     }

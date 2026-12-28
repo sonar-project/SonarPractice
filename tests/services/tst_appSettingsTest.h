@@ -35,6 +35,7 @@ class TestAppSettings : public QObject {
     void testInstallSoundFontCopiesAndKeepsSource();
     void testInstallSoundFontReplacesPreviousCopy();
     void testInstallSoundFontRejectsInvalidOrMissing();
+    void testLocalPathFromUrl();
 
   private:
     QString m_settingsPath;

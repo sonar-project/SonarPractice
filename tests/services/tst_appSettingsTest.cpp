@@ -10,6 +10,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QUrl>
 
 void TestAppSettings::init() {
     QTemporaryFile tempFile;
@@ -345,6 +346,19 @@ void TestAppSettings::testInstallSoundFontRejectsInvalidOrMissing() {
                 .isEmpty());
     QVERIFY(settings.soundFontPath().isEmpty());
     QVERIFY(QDir(storageDir.path()).entryList(QDir::Files).isEmpty());
+}
+
+void TestAppSettings::testLocalPathFromUrl() {
+    const auto localPath = [](const char *url) {
+        return AppSettings::localPathFromUrl(QUrl(QString::fromLatin1(url)));
+    };
+    QCOMPARE(localPath("file:///tmp/B%C3%B6hse%20Onkelz%20%231.gp"),
+             QStringLiteral("/tmp/Böhse Onkelz #1.gp"));
+    QCOMPARE(localPath("file://server/share/song.gp"), QStringLiteral("//server/share/song.gp"));
+#ifdef Q_OS_WIN
+    // A leading slash before the drive makes the file look missing.
+    QCOMPARE(localPath("file:///C:/Users/B%C3%B6hse.gp"), QStringLiteral("C:/Users/Böhse.gp"));
+#endif
 }
 
 QTEST_MAIN(TestAppSettings)

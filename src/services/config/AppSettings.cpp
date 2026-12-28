@@ -611,6 +611,15 @@ QString AppSettings::effectiveSoundFontPath() const {
 }
 
 /**
+ * @brief Converts a file dialog URL to a local path.
+ * @param url URL delivered by a QML FileDialog.
+ * @return Local path, or the URL text if it does not point to a local file.
+ */
+QString AppSettings::localPathFromUrl(const QUrl &url) {
+    return url.isLocalFile() ? url.toLocalFile() : url.toString();
+}
+
+/**
  * @brief Gets the file path of the settings file as a QUrl.
  * @return QUrl pointing to the settings file location.
  */

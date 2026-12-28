@@ -105,13 +105,6 @@ Page {
         clearSoundFontFeedback()
     }
 
-    function urlToLocalPath(url) {
-        const stringForm = url.toString()
-        if (stringForm.startsWith("file://"))
-            return decodeURIComponent(stringForm.slice(7))
-        return stringForm
-    }
-
     function saveConfiguration() {
         const categories = []
         for (let i = 0; i < extensionModel.count; ++i) {
@@ -280,7 +273,7 @@ Page {
         fileMode: FileDialog.OpenFile
         nameFilters: [appSettings.soundFontFileDialogFilter(), qsTr("All files (*)")]
         onAccepted: {
-            const path = root.urlToLocalPath(selectedFile)
+            const path = appSettings.localPathFromUrl(selectedFile)
             if (path.length > 0) {
                 root.soundFontPathDraft = path
                 soundFontPathField.text = path

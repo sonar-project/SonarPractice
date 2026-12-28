@@ -7,6 +7,7 @@
 #include "instrument.h"
 
 #include <QDebug>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QString>
 #include <QStringList>
@@ -32,8 +33,13 @@ namespace {
  * @return A SongMetadata object containing song details, or nullopt if parsing failed.
  */
 std::optional<SongMetadata> LibraryManager::parseGuitarProFile(const QString &filePath) {
-    std::string nativePath = filePath.toStdString();
-    const auto result = libgp_parser::load_song(nativePath);
+    const QFileInfo fileInfo(filePath);
+    if (!fileInfo.isFile()) {
+        return std::nullopt;
+    }
+    // Not toStdString(): Windows would read the UTF-8 bytes in the local code page and
+    // fail to open names with umlauts.
+    const auto result = libgp_parser::load_song(fileInfo.filesystemFilePath());
 
     if (!result) {
         return std::nullopt;

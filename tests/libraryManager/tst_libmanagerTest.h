@@ -12,6 +12,7 @@ class TestLibManager : public QObject {
     void testParseGP4File();
     void testParseGP5File();
     void testParseGPFile();
+    void testParseFileWithNonAsciiName();
     void testAsciiTabPreviewGp5();
     void testAsciiTabPreviewGpx();
     void testAsciiTabMissingFile();
