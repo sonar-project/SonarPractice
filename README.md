@@ -28,6 +28,14 @@ Ready-made packages are available on the [releases page](https://github.com/sona
 - **Windows:** installer (`SonarPractice_*_Setup.exe`), includes all required Qt libraries
 - **Linux:** AppImage or `.deb` package
 
+### Windows
+
+1. Download the latest `SonarPractice_*_Setup.exe` from the [releases page](https://github.com/sonar-project/SonarPractice/releases).
+2. Run the installer and follow the instructions. By default, SonarPractice is installed to `C:\Program Files\SonarPractice`.
+3. Start SonarPractice from the Start menu.
+
+To compile SonarPractice yourself, see [Building on Windows](#building-on-windows).
+
 ## Technical Requirements
 
 This section is only relevant if you want to compile SonarPractice yourself. The project is designed to be platform-independent and is built on a modern C++ stack. The following libraries are required:
@@ -78,12 +86,57 @@ If you installed Qt with the Qt Online Installer, tell CMake where to find it wh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/Qt/6.11.2/gcc_64"
 ```
 
-On Windows, run the commands in a Developer Command Prompt for Visual Studio, add `-G Ninja` when configuring, and use the path of your MSVC kit, for example `C:/Qt/6.11.2/msvc2022_64`.
-
 Start the application (Linux)
 ```bash
 ./build/SonarPractice
 ```
+
+### Building on Windows
+
+Choose a Qt kit first:
+
+| Kit | Compiler | Guitar Pro view |
+|---|---|---|
+| **MSVC 2022 64-bit** | Visual Studio 2022 or its Build Tools, with the C++ workload | Interactive player (with Qt WebEngine) |
+| **MinGW 64-bit** | Included in the Qt installer | ASCII tablature preview only, because Qt WebEngine is not available for MinGW |
+
+1. Install [Git](https://git-scm.com/download/win) and clone the repository as shown above.
+2. In the [Qt Online Installer](https://www.qt.io/download-qt-installer), select:
+   - Qt 6.8 or newer for your kit
+   - the additional library **Qt Multimedia**
+   - MSVC only, for the interactive player: **Qt WebEngine**, **Qt WebChannel** and **Qt Positioning**
+   - under *Tools*: **CMake** and **Ninja**, and for the MinGW kit also the matching **MinGW** compiler
+3. Install OpenSSL. Use the full package, since the "Light" variant does not include the required headers:
+
+   ```powershell
+   winget install --id ShiningLight.OpenSSL.Dev -e
+   ```
+
+   Keep the default directory `C:\Program Files\OpenSSL-Win64` so that CMake finds it.
+
+RubberBand is downloaded and built automatically, so the first configure needs an internet connection.
+
+The following commands use Qt 6.12.1; adjust the paths to your installed versions. Run them in the repository folder.
+
+**MSVC**, in the *x64 Native Tools Command Prompt for VS 2022*:
+
+```bat
+set "PATH=C:\Qt\6.12.1\msvc2022_64\bin;C:\Qt\Tools\CMake_64\bin;C:\Qt\Tools\Ninja;C:\Program Files\OpenSSL-Win64\bin;%PATH%"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/Qt/6.12.1/msvc2022_64
+cmake --build build
+build\SonarPractice.exe
+```
+
+**MinGW**, in a regular Command Prompt:
+
+```bat
+set "PATH=C:\Qt\6.12.1\mingw_64\bin;C:\Qt\Tools\mingw1510_64\bin;C:\Qt\Tools\CMake_64\bin;C:\Qt\Tools\Ninja;C:\Program Files\OpenSSL-Win64\bin;%PATH%"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_PREFIX_PATH=C:/Qt/6.12.1/mingw_64
+cmake --build build
+build\SonarPractice.exe
+```
+
+The `PATH` setting only applies to the current window. It is also needed to start the application, because Windows uses it to find the Qt and OpenSSL DLLs.
 
 ## Acknowledgments & Credits
 

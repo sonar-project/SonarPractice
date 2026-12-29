@@ -76,6 +76,7 @@ Thumbs.db
 *.user
 *.user.*
 .vscode/
+CMakeUserPresets.json
 .idea/
 .qmlls.ini
 .qmlls/
