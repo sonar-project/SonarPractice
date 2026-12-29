@@ -301,6 +301,7 @@ void TestAppSettings::testInstallSoundFontCopiesAndKeepsSource() {
     QFile copied(installed);
     QVERIFY(copied.open(QIODevice::ReadOnly));
     QCOMPARE(copied.readAll(), QByteArray("SF2-BYTES"));
+    copied.close(); // Windows cannot replace a file that is still open.
 
     QCOMPARE(settings.installSoundFontInto(sourcePath, storageDir.path()), installed);
     QCOMPARE(QDir(storageDir.path()).entryList(QDir::Files),

@@ -1474,6 +1474,11 @@ void TestViewModels::testGuitarProPreviewControllerLoadSoundFontJavaScript() {
     // Custom SoundFont loading starts after scoreLoaded (not on bridgeReady alone).
     controller.handlePlayerEvent(
         QStringLiteral(R"({"event":"scoreLoaded","payload":{"trackNames":[],"barCount":1}})"));
+    if (!controller.playerAvailable()) {
+        // Built without WebEngine (e.g. MinGW): there is no player to send commands to.
+        QCOMPARE(jsSpy.count(), 0);
+        return;
+    }
     QVERIFY(jsSpy.count() >= 1);
     bool foundSoundFontCommand = false;
     for (int i = 0; i < jsSpy.count(); ++i) {
